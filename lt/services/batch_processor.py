@@ -4,10 +4,12 @@ import pymysql
 import aiomysql
 from dotenv import load_dotenv
 
+import logging
 from lt.services.insight_service import generate_insight
 from lt.core.database import init_db_pool, close_db_pool
 from lt.services.heuristics import MIN_COMMENT_LENGTH
 
+logger = logging.getLogger("lt_api")
 load_dotenv(override=True)
 
 TOUCHPOINTS = {
@@ -178,6 +180,8 @@ async def process_touchpoint(pool, table_name, touchpoint_name, target_date=None
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, DATE(%s), NOW())
                 """
                 
+                ai_payloads = []
+                voc_payloads = []
                 for idx, result in enumerate(results):
                     if not result: continue
                     
@@ -199,65 +203,85 @@ async def process_touchpoint(pool, table_name, touchpoint_name, target_date=None
                     else:
                         status_val = '4'  # Auto-Closed (Low Priority with AI response)
                     
-                    try:
-                        await cursor.execute(insert_ai_analyzed, (
-                            row['survey_response_id'],
-                            touchpoint_name,
-                            row['verbatim'],
-                            result.get('voc_translated'),
-                            row['nps_score'],
-                            result.get('priority'),
-                            result.get('category'),
-                            result.get('sub_category'),
-                            result.get('sentiment'),
-                            result.get('observation'),
-                            result.get('recommendations'),
-                            result.get('customer_response'),
-                            result.get('confidence_score'),
-                            status_val,
-                            is_critical,
-                            is_gibberish,
-                            row['response_date']
-                        ))
-                    except Exception as e:
-                        print(f"[{touchpoint_name}] Error inserting AI_Analyzed record for ID {row['survey_response_id']}: {e}")
+                    ai_payloads.append((
+                        row['survey_response_id'],
+                        touchpoint_name,
+                        row['verbatim'],
+                        result.get('voc_translated'),
+                        row['nps_score'],
+                        result.get('priority'),
+                        result.get('category'),
+                        result.get('sub_category'),
+                        result.get('sentiment'),
+                        result.get('observation'),
+                        result.get('recommendations'),
+                        result.get('customer_response'),
+                        result.get('confidence_score'),
+                        status_val,
+                        is_critical,
+                        is_gibberish,
+                        row['response_date']
+                    ))
+                    voc_payloads.append((
+                        row['survey_response_id'],
+                        touchpoint_name,
+                        row['verbatim'],
+                        result.get('voc_translated'),
+                        row['nps_score'],
+                        result.get('priority'),
+                        result.get('category'),
+                        result.get('sub_category'),
+                        result.get('sentiment'),
+                        result.get('observation'),
+                        result.get('recommendations'),
+                        result.get('customer_response'),
+                        result.get('confidence_score'),
+                        status_val,
+                        is_critical,
+                        is_gibberish,
+                        0,
+                        row['response_date']
+                    ))
 
+                for tbl_name, sql_q, payloads in [
+                    ("AI_Analyzed", insert_ai_analyzed, ai_payloads),
+                    ("voc_alerts", insert_voc_alerts, voc_payloads),
+                ]:
+                    if not payloads:
+                        continue
                     try:
-                        await cursor.execute(insert_voc_alerts, (
-                            row['survey_response_id'],
-                            touchpoint_name,
-                            row['verbatim'],
-                            result.get('voc_translated'),
-                            row['nps_score'],
-                            result.get('priority'),
-                            result.get('category'),
-                            result.get('sub_category'),
-                            result.get('sentiment'),
-                            result.get('observation'),
-                            result.get('recommendations'),
-                            result.get('customer_response'),
-                            result.get('confidence_score'),
-                            status_val,
-                            is_critical,
-                            is_gibberish,
-                            0,
-                            row['response_date']
-                        ))
+                        await cursor.executemany(sql_q, payloads)
                     except Exception as e:
-                        print(f"[{touchpoint_name}] Error inserting voc_alerts record for ID {row['survey_response_id']}: {e}")
+                        print(f"[{touchpoint_name}] Batch insert {tbl_name} fallback ({e}), inserting row-by-row...")
+                        for p in payloads:
+                            try:
+                                await cursor.execute(sql_q, p)
+                            except Exception as row_e:
+                                print(f"[{touchpoint_name}] Error inserting {tbl_name} record for ID {p[0]}: {row_e}")
                         
             print(f"[{touchpoint_name}] Finished processing and inserting records.")
             return
 
 async def run_batch_pipeline(target_date=None):
-    print(f"Starting Background Batch VOC Analyzer... (Target Date: {target_date or 'Yesterday'})")
+    msg_start = f"Starting Background Batch VOC Analyzer... (Target Date: {target_date or 'Yesterday'})"
+    print(msg_start)
+    logger.info(msg_start)
     
     for table_name, touchpoint_name in TOUCHPOINTS.items():
-        pool = await aiomysql.create_pool(**DB_CONFIG, minsize=1, maxsize=5)
+        try:
+            pool = await aiomysql.create_pool(**DB_CONFIG, minsize=1, maxsize=5)
+        except Exception as e:
+            err_msg = f"[{touchpoint_name}] Failed to connect to DB: {e}"
+            print(err_msg)
+            logger.error(err_msg)
+            continue
+
         try:
             await process_touchpoint(pool, table_name, touchpoint_name, target_date=target_date)
         except Exception as e:
-            print(f"[{touchpoint_name}] Unhandled error: {e}")
+            err_msg = f"[{touchpoint_name}] Unhandled error: {e}"
+            print(err_msg)
+            logger.error(err_msg)
         finally:
             pool.close()
             await pool.wait_closed()
@@ -268,7 +292,9 @@ async def run_batch_pipeline(target_date=None):
     except Exception:
         pass
         
-    print("\nBatch analysis complete! All data stored in AI_Analyzed and voc_alerts.")
+    msg_done = "Batch analysis complete! All data stored in AI_Analyzed and voc_alerts."
+    print(f"\n{msg_done}")
+    logger.info(msg_done)
 
 if __name__ == "__main__":
     import sys

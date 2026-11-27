@@ -6,9 +6,11 @@ import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
 
+import logging
 from dmi.services.insight_service import generate_insight
 from dmi.services.heuristics import MIN_COMMENT_LENGTH
 
+logger = logging.getLogger("dmi_api")
 load_dotenv(override=True)
 
 def parse_response_date(date_val):
@@ -228,6 +230,8 @@ async def process_database_data(pool):
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, DATE(%s), NOW())
             """
 
+            ai_payloads = []
+            voc_payloads = []
             for result_tuple in results:
                 if not result_tuple: continue
                 result, row, survey_id, touchpoint_name, verbatim, nps_score = result_tuple
@@ -291,27 +295,46 @@ async def process_database_data(pool):
                     resp_date
                 )
 
-                try:
-                    await cursor.execute(insert_ai_analyzed, payload)
-                except Exception as e:
-                    print(f"[{touchpoint_name}] Error inserting AI_Analyzed record for ID {survey_id}: {e}")
+                ai_payloads.append(payload)
+                voc_payloads.append(payload)
 
+            for tbl_name, sql_q, payloads in [
+                ("AI_Analyzed", insert_ai_analyzed, ai_payloads),
+                ("voc_alerts", insert_voc_alerts, voc_payloads),
+            ]:
+                if not payloads:
+                    continue
                 try:
-                    await cursor.execute(insert_voc_alerts, payload)
+                    await cursor.executemany(sql_q, payloads)
                 except Exception as e:
-                    print(f"[{touchpoint_name}] Error inserting voc_alerts record for ID {survey_id}: {e}")
+                    print(f"Batch insert {tbl_name} fallback ({e}), inserting row-by-row...")
+                    for p in payloads:
+                        try:
+                            await cursor.execute(sql_q, p)
+                        except Exception as row_e:
+                            print(f"Error inserting {tbl_name} record for ID {p[0]}: {row_e}")
 
             print("Finished processing and inserting DB records.")
 
 async def run_batch_pipeline(target_date=None):
+    logger.info("Starting Background Batch VOC Analyzer...")
     print("Starting Background Batch VOC Analyzer...")
     
     print("\n--- Step 1: Processing Database Data ---")
-    pool = await aiomysql.create_pool(**DB_CONFIG, minsize=1, maxsize=5)
+    try:
+        pool = await aiomysql.create_pool(**DB_CONFIG, minsize=1, maxsize=5)
+    except Exception as e:
+        err_msg = f"Failed to connect to database: {e}"
+        print(err_msg)
+        logger.error(err_msg)
+        return
+
     try:
         await process_database_data(pool)
     except Exception as e:
-        print(f"Unhandled error during processing: {e}")
+        err_msg = f"Unhandled error during batch processing: {e}"
+        print(err_msg)
+        logger.error(err_msg)
     finally:
         pool.close()
         await pool.wait_closed()
@@ -322,7 +345,9 @@ async def run_batch_pipeline(target_date=None):
     except Exception:
         pass
         
-    print("\nBatch analysis complete! All data stored in AI_Analyzed and voc_alerts.")
+    msg_complete = "Batch analysis complete! All data stored in AI_Analyzed and voc_alerts."
+    print(f"\n{msg_complete}")
+    logger.info(msg_complete)
 
 if __name__ == "__main__":
     import sys

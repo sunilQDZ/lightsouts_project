@@ -25,7 +25,7 @@ if not logger.handlers:
     logger.addHandler(handler)
 
 
-@router.get("/health", tags=["Health"])
+@router.get("/health", tags=["Health"], dependencies=[Depends(require_api_key)])
 async def health():
     return {
         "status": "ok",
@@ -68,7 +68,7 @@ async def clear_cache():
         messages.append(f"{cache_file} was not found (already cleared).")
         
     # 2. Clear __pycache__ directories
-    pycache_dirs = glob.glob("app/**/__pycache__", recursive=True)
+    pycache_dirs = glob.glob("lt/**/__pycache__", recursive=True)
     deleted_pycache_count = 0
     for pycache in pycache_dirs:
         try:

@@ -9,7 +9,7 @@ class Config:
     DOCS_PASSWORD = os.getenv("DOCS_PASSWORD", os.getenv("LT_API_TOKEN", "my_secret_123"))
     
     ANTHROPIC_API_KEY = os.getenv("LT_ANTHROPIC_API_KEY", "")
-    ANTHROPIC_MODEL = os.getenv("LT_ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
+    ANTHROPIC_MODEL = os.getenv("LT_ANTHROPIC_MODEL", "claude-haiku-5-5")
     
     DB_HOST = os.getenv("LT_DB_HOST", "188.241.187.49")
     DB_PORT = int(os.getenv("LT_DB_PORT", 3306))

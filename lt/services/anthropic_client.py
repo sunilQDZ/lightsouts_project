@@ -338,8 +338,7 @@ Output:
 NO EXTRA TEXT.
 """
 
-    padding_block = "<padding>\n" + ("a " * 300) + "\n</padding>"
-    return base_prompt + "\n" + padding_block
+    return base_prompt
 
 def build_user_prompt(comment: str) -> str:
     return f"""
@@ -393,6 +392,7 @@ async def call_anthropic_llm(comment: str, max_tokens: Optional[int] = None) -> 
     response = await client.messages.create(
         model=settings.ANTHROPIC_MODEL,
         max_tokens=resolved_max_tokens,
+        thinking={"type": "disabled"},
         system=[
             {
                 "type": "text",

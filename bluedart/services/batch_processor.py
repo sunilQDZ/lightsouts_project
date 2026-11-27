@@ -6,9 +6,11 @@ import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
 
+import logging
 from bluedart.services.insight_service import generate_insight
 from bluedart.services.heuristics import MIN_COMMENT_LENGTH
 
+logger = logging.getLogger("bluedart_api")
 load_dotenv(override=True)
 
 def parse_response_date(date_val):
@@ -59,7 +61,9 @@ DB_CONFIG = {
 }
 
 async def process_database_data(pool):
-    print("Connecting to database to fetch latest unanalyzed records from tp10_response_part...")
+    msg = "Connecting to database to fetch latest unanalyzed records from tp10_response_part..."
+    print(msg)
+    logger.info(msg)
     
     async with pool.acquire() as conn:
         async with conn.cursor() as cursor:
@@ -84,16 +88,19 @@ async def process_database_data(pool):
                   AND LENGTH(TRIM(COMMENTS)) >= %s
                   AND AWBNUMBER COLLATE utf8mb4_unicode_ci NOT IN (SELECT survey_response_id COLLATE utf8mb4_unicode_ci FROM AI_Analyzed)
                 ORDER BY response_datetime DESC
-                LIMIT 20
             """
             await cursor.execute(query, (MIN_COMMENT_LENGTH,))
             rows = await cursor.fetchall()
             
             if not rows:
-                print("No new valid detractor records found to process.")
+                msg_none = "No new valid detractor records found to process."
+                print(msg_none)
+                logger.info(msg_none)
                 return
                 
-            print(f"Fetched {len(rows)} unanalyzed detractor records from DB.")
+            msg_fetched = f"Fetched {len(rows)} unanalyzed detractor records from DB."
+            print(msg_fetched)
+            logger.info(msg_fetched)
 
     async with pool.acquire() as conn:
         async with conn.cursor() as cursor:
@@ -160,6 +167,8 @@ async def process_database_data(pool):
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, DATE(%s), NOW())
             """
 
+            ai_payloads = []
+            voc_payloads = []
             for result_tuple in results:
                 if not result_tuple: continue
                 result, row, survey_id, touchpoint_name, verbatim, nps_score = result_tuple
@@ -198,75 +207,71 @@ async def process_database_data(pool):
                 emp_name = get_str_val('PEMPLNAME')
                 awb_number = get_str_val('AWBNUMBER')
 
-                try:
-                    await cursor.execute(insert_ai_analyzed, (
-                        survey_id,
-                        cust_acc_no,
-                        cust_phone,
-                        emp_id,
-                        emp_name,
-                        awb_number,
-                        touchpoint_name,
-                        verbatim,
-                        verbatim, # voc_translated
-                        nps_score,
-                        result.get('priority'),
-                        result.get('category'),
-                        result.get('sub_category'),
-                        result.get('sentiment'),
-                        result.get('observation'),
-                        result.get('recommendations'),
-                        result.get('customer_response'),
-                        result.get('confidence_score'),
-                        status_val,
-                        is_critical,
-                        is_gibberish,
-                        0, # is_mailed
-                        resp_date
-                    ))
-                except Exception as e:
-                    print(f"[{touchpoint_name}] Error inserting AI_Analyzed record for ID {survey_id}: {e}")
+                row_payload = (
+                    survey_id,
+                    cust_acc_no,
+                    cust_phone,
+                    emp_id,
+                    emp_name,
+                    awb_number,
+                    touchpoint_name,
+                    verbatim,
+                    result.get('voc_translated', verbatim),
+                    nps_score,
+                    result.get('priority'),
+                    result.get('category'),
+                    result.get('sub_category'),
+                    result.get('sentiment'),
+                    result.get('observation'),
+                    result.get('recommendations'),
+                    result.get('customer_response'),
+                    result.get('confidence_score'),
+                    status_val,
+                    is_critical,
+                    is_gibberish,
+                    0, # is_mailed
+                    resp_date
+                )
+                ai_payloads.append(row_payload)
+                voc_payloads.append(row_payload)
 
+            for tbl_name, sql_q, payloads in [
+                ("AI_Analyzed", insert_ai_analyzed, ai_payloads),
+                ("voc_alerts", insert_voc_alerts, voc_payloads),
+            ]:
+                if not payloads:
+                    continue
                 try:
-                    await cursor.execute(insert_voc_alerts, (
-                        survey_id, 
-                        cust_acc_no, 
-                        cust_phone, 
-                        emp_id, 
-                        emp_name, 
-                        awb_number,
-                        touchpoint_name,
-                        verbatim,
-                        verbatim,
-                        nps_score,
-                        result.get('priority'),
-                        result.get('category'),
-                        result.get('sub_category'),
-                        result.get('sentiment'),
-                        result.get('observation'),
-                        result.get('recommendations'),
-                        result.get('customer_response'),
-                        result.get('confidence_score'),
-                        status_val,
-                        is_critical,
-                        is_gibberish,
-                        0,
-                        resp_date
-                    ))
+                    await cursor.executemany(sql_q, payloads)
                 except Exception as e:
-                    print(f"[{touchpoint_name}] Error inserting voc_alerts record for ID {survey_id}: {e}")
+                    print(f"[{touchpoint_name}] Batch insert {tbl_name} fallback ({e}), inserting row-by-row...")
+                    for p in payloads:
+                        try:
+                            await cursor.execute(sql_q, p)
+                        except Exception as row_e:
+                            print(f"[{touchpoint_name}] Error inserting {tbl_name} record for ID {p[0]}: {row_e}")
 
             print("Finished processing and inserting DB records.")
 
 async def run_batch_pipeline(target_date=None):
+    logger.info("Starting Background Batch VOC Analyzer...")
     print("Starting Background Batch VOC Analyzer...")
     
     print("\n--- Step 1: Processing Database Data ---")
-    pool = await aiomysql.create_pool(**DB_CONFIG, minsize=1, maxsize=5)
+    try:
+        pool = await aiomysql.create_pool(**DB_CONFIG, minsize=1, maxsize=5)
+    except Exception as e:
+        err_msg = f"Failed to connect to database: {e}"
+        print(err_msg)
+        logger.error(err_msg)
+        return
+
     try:
         await process_database_data(pool)
     except Exception as e:
-        print(f"Unhandled error during processing: {e}")
+        err_msg = f"Unhandled error during batch processing: {e}"
+        print(err_msg)
+        logger.error(err_msg)
     finally:
         pool.close()
         await pool.wait_closed()
@@ -277,7 +282,9 @@ async def run_batch_pipeline(target_date=None):
     except Exception:
         pass
         
-    print("\nBatch analysis complete! All data stored in AI_Analyzed and voc_alerts.")
+    msg_complete = "Batch analysis complete! All data stored in AI_Analyzed and voc_alerts."
+    print(f"\n{msg_complete}")
+    logger.info(msg_complete)
 
 if __name__ == "__main__":
     import sys

@@ -364,11 +364,7 @@ Output:
 
 NO EXTRA TEXT.
 """
-    # PAD PROMPT to ensure we cross the 4096-token threshold for Prompt Caching 
-    # Claude Haiku 4.5 requires > 4096 tokens to activate cache.
-    # Current organic length is ~3900 tokens. Adding 300 single-tokens ('a ') to safely push past 4100 tokens.
-    padding_block = "<padding>\n" + ("a " * 300) + "\n</padding>"
-    return prompt_text + "\n" + padding_block
+    return prompt_text
 
 def build_user_prompt(comment: str) -> str:
     return f"""
@@ -422,6 +418,7 @@ async def call_anthropic_llm(comment: str, prompt_override: Optional[str] = None
     response = await client.messages.create(
         model=settings.ANTHROPIC_MODEL,
         max_tokens=resolved_max_tokens,
+        thinking={"type": "disabled"},
         system=[
             {
                 "type": "text",

@@ -136,6 +136,50 @@ async def root():
         "status": "online"
     }
 
+from fastapi import Query
+from dmi.core.security import require_api_key
+
+@app.get("/all-logs", tags=["Admin"], dependencies=[Depends(require_api_key)])
+async def get_all_logs(
+    module: str = Query("all", description="Module to fetch logs for: 'all', 'bluedart', 'lt', 'npci', 'dmi'"),
+    level: str = Query("all", description="Filter log level: 'all', 'ERROR', 'WARNING', 'INFO'"),
+    lines: int = Query(500, description="Number of log lines to retrieve per file")
+):
+    """
+    Unified Endpoint to fetch and inspect logs across all services.
+    Allows easy error diagnosis and operational monitoring.
+    """
+    log_files = {
+        "bluedart": "bluedart_app.log",
+        "lt": "lt_app.log",
+        "npci": "npci_app.log",
+        "dmi": "dmi_app.log"
+    }
+    
+    selected_modules = log_files.keys() if (not module or module == "all" or module not in log_files) else [module]
+    
+    combined_logs = []
+    level_filter = level.upper() if (level and level != "all") else None
+    
+    for mod in selected_modules:
+        file_path = log_files[mod]
+        if os.path.exists(file_path):
+            with open(file_path, "r", encoding="utf-8") as f:
+                raw_lines = f.readlines()[-lines:]
+                for line in raw_lines:
+                    if level_filter and (f"[{level_filter}]" not in line and level_filter not in line):
+                        continue
+                    combined_logs.append(f"[{mod.upper()}] {line.strip()}")
+        else:
+            combined_logs.append(f"[{mod.upper()}] Log file {file_path} not found.")
+
+    return {
+        "status": "success",
+        "total_lines": len(combined_logs),
+        "filter": {"module": module, "level": level, "requested_lines": lines},
+        "logs": "\n".join(combined_logs)
+    }
+
 if __name__ == "__main__":
     should_reload = os.getenv("RELOAD", "false").lower() == "true"
     uvicorn.run(

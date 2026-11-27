@@ -154,12 +154,12 @@ async def generate_insight(comment: str, item_id: str, touchpoint_name: str = ""
         
         # --- POST-PROCESSING LLM FIX FOR GENERIC MISMATCHES ---
         if result["category"] == "Generic" and result["sub_category"] != "Generic":
-            if result["sub_category"] in ["Not Satisfied with Service", "Good Service Quality", "Poor Branch Service"]:
-                result["category"] = "Service Related"
+            if result["sub_category"] in ["Positive Feedback", "Vague Complaint"]:
+                result["category"] = "General Feedback"
             else:
                 result["sub_category"] = "Generic"
-        elif result["category"] == "Service Related" and result["sub_category"] == "Generic":
-            result["sub_category"] = "Not Satisfied with Service"
+        elif result["category"] == "General Feedback" and result["sub_category"] == "Generic":
+            result["sub_category"] = "Vague Complaint"
         # ------------------------------------------------------
         result["sentiment"] = str(llm_result.get("sentiment", "Neutral"))
         result["priority"] = str(llm_result.get("priority", "low"))

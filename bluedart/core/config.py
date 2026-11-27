@@ -9,7 +9,7 @@ class Config:
     DOCS_PASSWORD = os.getenv("DOCS_PASSWORD", os.getenv("BLUEDART_API_TOKEN", "my_secret_123"))
     
     ANTHROPIC_API_KEY = os.getenv("BLUEDART_ANTHROPIC_API_KEY", "")
-    ANTHROPIC_MODEL = os.getenv("BLUEDART_ANTHROPIC_MODEL", "claude-haiku-4-5-20251001")
+    ANTHROPIC_MODEL = os.getenv("BLUEDART_ANTHROPIC_MODEL", "claude-haiku-5-5")
     
     DB_HOST = os.getenv("BLUEDART_SURVEY_DB_HOST", "localhost")
     DB_PORT = int(os.getenv("BLUEDART_SURVEY_DB_PORT", 3306))
