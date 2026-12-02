@@ -40,3 +40,6 @@ Thumbs.db
 
 # Temporary Scratch Directory
 scratch/
+
+# Markdown Files
+*.md

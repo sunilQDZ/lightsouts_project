@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 import uvicorn
-from lt.core.database import init_db_pool, close_db_pool, load_categories_from_db
+from lt.core.database import init_db_pool, close_db_pool, get_configured_categories
 from lt.services.anthropic_client import close_anthropic_client
 from lt.api.routes import router
 from lt.core.config import settings
@@ -10,7 +10,7 @@ from lt.core.config import settings
 async def lifespan(app: FastAPI):
     # Startup
     await init_db_pool()
-    await load_categories_from_db(force_refresh=True)
+    await get_configured_categories(force_refresh=True)
     yield
     # Shutdown
     await close_db_pool()

@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 import uvicorn
-from bluedart.core.database import init_db_pool, close_db_pool, load_categories_from_db
+from bluedart.core.database import init_db_pool, close_db_pool, get_configured_categories
 from bluedart.services.anthropic_client import close_anthropic_client
 from bluedart.api.routes import router
 from bluedart.core.config import settings
@@ -10,7 +10,7 @@ from bluedart.core.config import settings
 async def lifespan(app: FastAPI):
     # Startup
     await init_db_pool()
-    await load_categories_from_db(force_refresh=True)
+    await get_configured_categories(force_refresh=True)
     
     print("=" * 80)
     print("API is running at: http://127.0.0.1:8000")

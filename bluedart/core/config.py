@@ -20,8 +20,6 @@ class Config:
     BLUEDART_USERNAME = os.getenv("BLUEDART_USERNAME", "")
     BLUEDART_PASSWORD = os.getenv("BLUEDART_PASSWORD", "")
     
-    BATCH_LIMIT = int(os.getenv("BATCH_LIMIT", 20))
-    
     CATEGORY_CACHE_TTL_SECONDS = int(os.getenv("CATEGORY_CACHE_TTL_SECONDS", "30"))
 
 settings = Config()

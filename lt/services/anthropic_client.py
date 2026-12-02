@@ -37,6 +37,9 @@ MASTER_CATEGORIES = [
     "Fraud & Security",
     "Unwanted Communications",
     "Information Request",
+    "Positive Feedback",
+    "Loan Experience Praise",
+    "Staff & Support Praise",
     "Generic"
 ]
 
@@ -64,8 +67,11 @@ Rules:
 1. The comment may be in ANY Indian language or Hinglish/Tanglish. First, internally translate the comment to English to understand its exact business context, then match it.
 2. If the comment matches an allowed category, use it.
 3. If the comment describes a valid finance/business issue but DOES NOT fit any allowed category, you MAY CREATE AND ASSIGN a concise, new category name (MAXIMUM 3 WORDS).
-4. If the comment is NOT related to loans/finance (e.g., complaining about a physical car having problems), or is not a valid descriptive VOC (e.g., just saying "good", "bad", "ok", or gibberish), you MUST assign the category "Generic".
-5. Positive praise with no specific actionable issue should also be "Generic".
+4. If the comment is NOT related to loans/finance (e.g., complaining about a physical car having problems), or is not a valid descriptive VOC (e.g., just saying "ok" or gibberish), you MUST assign the category "Generic".
+5. Positive praise MUST be assigned to the most relevant positive category:
+   - General praise (e.g., "good service", "best finance company") -> Category: "Positive Feedback"
+   - Fast approval, quick disbursement, or easy paperwork -> Category: "Loan Experience Praise"
+   - Polite, helpful, or clear staff/support -> Category: "Staff & Support Praise"
 
 FIELD RULES:
 voc_translated:
@@ -99,6 +105,9 @@ sub_category:
   - "App & Platform" -> ["Poor mobile app", "App/service issues", "Feature Request"]
   - "Unwanted Communications" -> ["Promotional Spam", "Repeated calls/messages", "DND requests"]
   - "Information Request" -> ["Loan Details", "NOC Process", "General Query", "Fee Query", "Fee Waiver Request"]
+  - "Positive Feedback" -> ["Good Service Quality", "Positive Overall Experience"]
+  - "Loan Experience Praise" -> ["Fast Loan Processing", "Quick Disbursement", "Smooth Documentation"]
+  - "Staff & Support Praise" -> ["Helpful Staff", "Clear Communication", "Prompt Support"]
   - "Generic" -> ["Generic"]
 - CRITICAL RULE: If the category assigned is "Generic" for any reason, the sub_category MUST exactly be "Generic". Do not hallucinate any other sub_categories.
 - If a category is not listed, generate a highly specific sub-category (MAXIMUM 3 WORDS).
@@ -193,6 +202,16 @@ INFORMATION REQUEST
 - "General Query" -> medium
 - "Fee Query" -> low
 - "Fee Waiver Request" -> medium
+
+POSITIVE FEEDBACK / PRAISE
+- "Good Service Quality" -> low
+- "Positive Overall Experience" -> low
+- "Fast Loan Processing" -> low
+- "Quick Disbursement" -> low
+- "Smooth Documentation" -> low
+- "Helpful Staff" -> low
+- "Clear Communication" -> low
+- "Prompt Support" -> low
 
 GENERIC
 - "Generic" -> low (always, regardless of sentiment)

@@ -30,7 +30,7 @@ async def close_db_pool():
         await _pool.wait_closed()
         _pool = None
 
-async def load_categories_from_db(force_refresh: bool = False) -> List[str]:
+async def get_configured_categories(force_refresh: bool = False) -> List[str]:
     # Hardcoded categories for Blue Dart logistics
     return [
         "Delivery Issues",
@@ -48,5 +48,6 @@ async def load_categories_from_db(force_refresh: bool = False) -> List[str]:
         "Fraud & Security",
         "Unwanted Communications",
         "Miscommunication",
+        "Service Related",
         "Generic"
     ]

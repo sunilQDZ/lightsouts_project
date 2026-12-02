@@ -120,6 +120,15 @@ def is_pure_positive(comment: str, nps_score: Optional[int] = None) -> bool:
     text = comment.lower()
     words = set(re.findall(r'\b\w+\b', text))
 
+    # Never short-circuit questions, negations, contrast words, or long nuanced comments
+    guard_words = {
+        "not", "no", "never", "dont", "didn", "didnt", "cant", "wont", "isnt", "wasnt",
+        "but", "however", "although", "except", "unless", "still", "yet",
+        "refund", "return", "cancel", "request", "resolve", "again", "please", "pls",
+    }
+    if "?" in comment or len(text.split()) > 15 or words.intersection(guard_words):
+        return False
+
     positive_words = {
         "good", "great", "excellent", "best", "satisfied",
         "nice", "happy", "fast", "quick", "helpful", "cooperative",

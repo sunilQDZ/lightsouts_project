@@ -20,8 +20,6 @@ class Config:
     DMI_USERNAME = os.getenv("DMI_USERNAME", "")
     DMI_PASSWORD = os.getenv("DMI_PASSWORD", "")
     
-    BATCH_LIMIT = int(os.getenv("DMI_BATCH_LIMIT", 20))
-    
     CATEGORY_CACHE_TTL_SECONDS = int(os.getenv("DMI_CATEGORY_CACHE_TTL_SECONDS", "30"))
 
 settings = Config()

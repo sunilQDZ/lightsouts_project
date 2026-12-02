@@ -9,3 +9,5 @@ tenacity
 pydantic
 pandas
 httpx
+loguru
+pytest

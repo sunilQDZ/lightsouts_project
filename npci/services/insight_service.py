@@ -9,7 +9,7 @@ from npci.services.heuristics import (
     MIN_COMMENT_LENGTH, detect_gibberish, calculate_confidence_score,
     is_pure_positive
 )
-from npci.core.database import load_categories_from_db
+from npci.core.database import get_configured_categories
 from npci.services.anthropic_client import (
     call_anthropic_llm
 )
@@ -33,8 +33,10 @@ except Exception as e:
 
 def _save_cache():
     try:
-        with open(CACHE_FILE, 'w', encoding='utf-8') as f:
+        tmp_file = f"{CACHE_FILE}.tmp"
+        with open(tmp_file, 'w', encoding='utf-8') as f:
             json.dump(_INFERENCE_CACHE, f, ensure_ascii=False)
+        os.replace(tmp_file, CACHE_FILE)
     except Exception as e:
         logger.error(f"Failed to save cache to file: {e}")
 
@@ -96,20 +98,7 @@ async def generate_insight(comment: str, item_id: str, touchpoint_name: str = ""
 
     result["is_gibberish"] = local_is_gibberish
 
-    if is_pure_positive(norm_comment, nps_score):
-        logger.info(f"Python heuristic detected purely positive feedback. Skipping LLM call for ID: {item_id}")
-        result["category"] = "Generic"
-        result["sub_category"] = "Generic"
-        result["sentiment"] = "Positive"
-        result["priority"] = "low"
-        result["observation"] = "The customer shared positive feedback about the service."
-        result["recommendations"] = "Continue maintaining good service quality."
-        result["customer_response"] = "Thank you for your valuable feedback! We are glad you had a positive experience."
-        result["confidence_score"] = "95%"
-        result["status"] = "auto closed"
-        return result
-
-    categories = await load_categories_from_db()
+    categories = await get_configured_categories()
     fast_category = detect_category_from_db_text(norm_comment, categories)
     
     # ------------------- SEMANTIC LRU CACHE -------------------
@@ -139,7 +128,7 @@ async def generate_insight(comment: str, item_id: str, touchpoint_name: str = ""
                     llm_result["customer_response"] = "We apologize for the bad experience. We have forwarded your concern to our concerned team."
 
             if len(_INFERENCE_CACHE) >= MAX_CACHE_SIZE:
-                _INFERENCE_CACHE.clear()
+                _INFERENCE_CACHE.pop(next(iter(_INFERENCE_CACHE)))
             _INFERENCE_CACHE[cache_key] = llm_result
             _save_cache()
     # ----------------------------------------------------------

@@ -20,8 +20,6 @@ class Config:
     NPCI_USERNAME = os.getenv("NPCI_USERNAME", "")
     NPCI_PASSWORD = os.getenv("NPCI_PASSWORD", "")
     
-    BATCH_LIMIT = int(os.getenv("NPCI_BATCH_LIMIT", 20))
-    
     CATEGORY_CACHE_TTL_SECONDS = int(os.getenv("NPCI_CATEGORY_CACHE_TTL_SECONDS", "30"))
 
 settings = Config()

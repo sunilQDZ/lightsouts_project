@@ -31,8 +31,10 @@ def load_cache() -> Dict[str, Dict]:
 
 def save_cache(cache: Dict[str, Dict]):
     try:
-        with open(CACHE_FILE_PATH, 'w', encoding='utf-8') as f:
+        tmp_file = f"{CACHE_FILE_PATH}.tmp"
+        with open(tmp_file, 'w', encoding='utf-8') as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_file, CACHE_FILE_PATH)
     except Exception as e:
         logger.error(f"Error saving cache: {e}")
 
@@ -99,21 +101,6 @@ async def generate_insight(comment: str, item_id: str, touchpoint_name: str = ""
 
     fast_category = detect_category_from_db_text(norm_comment, MASTER_CATEGORIES)
     
-    # ------------------- PURE PRAISE BYPASS -------------------
-    if is_pure_positive(norm_comment, nps_score):
-        logger.info(f"Pure praise detected. Skipping LLM call for ID: {item_id}")
-        result["category"] = "Generic"
-        result["sub_category"] = "Generic"
-        result["sentiment"] = "Positive"
-        result["priority"] = "low"
-        result["observation"] = "The customer provided positive feedback with no actionable complaints."
-        result["recommendations"] = "No action required."
-        result["customer_response"] = "Thank you for your valuable feedback! We are glad you had a positive experience."
-        result["confidence_score"] = "99%"
-        result["status"] = "auto closed"
-        return result
-    # ----------------------------------------------------------
-    
     # ------------------- SEMANTIC LRU CACHE -------------------
     cache_key = f"{touchpoint_name}:{norm_comment.lower().strip()}"
     if cache_key in _INFERENCE_CACHE:
@@ -142,8 +129,7 @@ async def generate_insight(comment: str, item_id: str, touchpoint_name: str = ""
                     llm_result["customer_response"] = "We apologize for the bad experience. We have forwarded your concern to our concerned team."
 
             if len(_INFERENCE_CACHE) >= MAX_CACHE_SIZE:
-                # Naive LRU flush if we exceed memory limits
-                _INFERENCE_CACHE.clear()
+                _INFERENCE_CACHE.pop(next(iter(_INFERENCE_CACHE)))
             _INFERENCE_CACHE[cache_key] = llm_result
             save_cache(_INFERENCE_CACHE)
     # ----------------------------------------------------------
