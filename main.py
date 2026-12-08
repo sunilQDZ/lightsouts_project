@@ -6,7 +6,15 @@ load_dotenv(override=True)
 
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
+import asyncio
 import uvicorn
+
+from daily_scheduler import (
+    daily_batch_scheduler_loop,
+    execute_all_batches,
+    get_scheduler_status,
+    update_scheduler_config,
+)
 
 # BlueDart imports
 from bluedart.api.routes import router as bluedart_router
@@ -56,10 +64,17 @@ async def lifespan(app: FastAPI):
     print("API is running at: http://127.0.0.1:8000")
     print("Swagger Docs: http://127.0.0.1:8000/docs")
     print("=" * 80)
-    
+
+    scheduler_task = asyncio.create_task(daily_batch_scheduler_loop())
+
     yield
-    
+
     # --- SHUTDOWN ---
+    scheduler_task.cancel()
+    try:
+        await scheduler_task
+    except asyncio.CancelledError:
+        pass
     await bd_close_db()
     try:
         await bd_close_llm()
@@ -85,10 +100,10 @@ async def lifespan(app: FastAPI):
     #     pass
 
 
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, BackgroundTasks
 from fastapi.openapi.docs import get_swagger_ui_html, get_redoc_html
 from fastapi.openapi.utils import get_openapi
-from bluedart.core.security import require_docs_web_lock
+from bluedart.core.security import require_docs_web_lock, require_api_key
 
 app = FastAPI(
     title="Centralized Lightsouts API",
@@ -136,11 +151,48 @@ async def root():
         "status": "online"
     }
 
+@app.get("/health", tags=["Health"], dependencies=[Depends(require_api_key)])
+async def unified_health():
+    """
+    Unified health check across all active services (BlueDart, L&T, NPCI), DB pools, LLM config, and the 6:00 AM scheduler.
+    """
+    from bluedart.core.config import settings as bd_settings
+    from bluedart.core import database as bd_db
+    from lt.core.config import settings as lt_settings
+    from lt.core import database as lt_db
+    from npci.core.config import settings as npci_settings
+    from npci.core import database as npci_db
+
+    services = {}
+    all_pools_ready = True
+    for name, cfg, db_mod in (
+        ("bluedart", bd_settings, bd_db),
+        ("lt", lt_settings, lt_db),
+        ("npci", npci_settings, npci_db),
+    ):
+        pool_ready = getattr(db_mod, "_pool", None) is not None
+        if not pool_ready:
+            all_pools_ready = False
+        services[name] = {
+            "status": "ok" if pool_ready else "degraded",
+            "model_type": "claude_anthropic",
+            "anthropic_model": cfg.ANTHROPIC_MODEL,
+            "api_key_configured": bool(cfg.ANTHROPIC_API_KEY),
+            "db_pool_initialized": pool_ready,
+        }
+
+    return {
+        "status": "ok" if all_pools_ready else "degraded",
+        "version": app.version,
+        "services": services,
+        "scheduler": get_scheduler_status(),
+    }
+
 import glob
 import shutil
-from fastapi import Query
+from typing import Literal, Optional
+from fastapi import Query, HTTPException
 from loguru import logger as loguru_logger
-from bluedart.core.security import require_api_key
 
 LOGURU_LOG_FILE = "lightsouts_loguru.log"
 loguru_logger.add(LOGURU_LOG_FILE, rotation="10 MB", retention="7 days", enqueue=True)
@@ -257,6 +309,60 @@ async def send_daily_report():
     """
     from daily_report_mailer import generate_and_send_ds_report
     return await generate_and_send_ds_report()
+
+@app.get("/scheduler-status", tags=["Admin"], dependencies=[Depends(require_api_key)])
+async def scheduler_status():
+    """
+    Return the current 6:00 AM daily auto-scheduler configuration and run status.
+    """
+    return get_scheduler_status()
+
+@app.post("/scheduler-config", tags=["Admin"], dependencies=[Depends(require_api_key)])
+async def configure_scheduler(
+    enabled: Optional[bool] = Query(None, description="Turn auto-scheduler ON (true) or OFF (false)"),
+    hour: Optional[int] = Query(None, ge=0, le=23, description="Hour (1-12 when AM/PM is selected, or 0-23 in 24h format)"),
+    minute: Optional[int] = Query(None, ge=0, le=59, description="Daily run minute (0-59)"),
+    ampm: Optional[Literal["AM", "PM"]] = Query(None, description="Optional AM or PM selector (use with hour 1-12)"),
+):
+    """
+    Turn the daily auto-scheduler ON/OFF or change its scheduled time (supports AM/PM or 24-hour format).
+    """
+    try:
+        resolved_hour = hour
+        if ampm is not None:
+            if resolved_hour is None:
+                current_h24 = get_scheduler_status()["scheduled_time"].split(":")[0]
+                resolved_hour = int(current_h24) % 12 or 12
+            if not (1 <= resolved_hour <= 12):
+                raise ValueError("When AM/PM is selected, hour must be between 1 and 12.")
+            if ampm == "AM":
+                resolved_hour = 0 if resolved_hour == 12 else resolved_hour
+            else:
+                resolved_hour = 12 if resolved_hour == 12 else resolved_hour + 12
+
+        updated = update_scheduler_config(enabled=enabled, hour=resolved_hour, minute=minute)
+        loguru_logger.info(f"Scheduler config updated via API: {updated}")
+        return {"status": "success", "scheduler": updated}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/run-all-daily-batches", tags=["Admin"], dependencies=[Depends(require_api_key)])
+async def run_all_daily_batches_now(background_tasks: BackgroundTasks):
+    """
+    Manually trigger the full daily batch pipeline (BlueDart -> L&T -> NPCI) and send the DS team summary email.
+    """
+    status_info = get_scheduler_status()
+    if status_info.get("is_running"):
+        return {
+            "status": "already_running",
+            "message": "A full daily batch run is already in progress.",
+            "scheduler": status_info,
+        }
+    background_tasks.add_task(execute_all_batches, "swagger_manual")
+    return {
+        "status": "started",
+        "message": "Full daily batch (BlueDart -> L&T -> NPCI + DS report email) started in background.",
+    }
 
 if __name__ == "__main__":
     should_reload = os.getenv("RELOAD", "false").lower() == "true"

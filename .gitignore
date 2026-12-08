@@ -23,6 +23,7 @@ __pycache__/
 # Inference Cache Files
 *_inference_cache.json
 inference_cache.json
+scheduler_config.json
 
 # Export & Generated Files
 *.csv

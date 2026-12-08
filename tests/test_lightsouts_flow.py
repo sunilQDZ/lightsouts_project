@@ -135,6 +135,7 @@ def test_no_duplicate_module_admin_endpoints():
         paths = [r.path for r in mod_routes.router.routes]
         assert "/clear-cache" not in paths
         assert "/logs" not in paths
+        assert "/health" not in paths
 
 
 def test_fastapi_endpoints_and_auth():
@@ -158,12 +159,51 @@ def test_fastapi_endpoints_and_auth():
 
         assert client.post("/clear-cache").status_code == 401
         assert client.post("/send-daily-report").status_code == 401
+        assert client.get("/scheduler-status").status_code == 401
+        sr = client.get("/scheduler-status", headers={"X-API-Key": bd_s.API_TOKEN})
+        assert sr.status_code == 200
+        assert sr.json()["scheduled_time"] == "06:00"
+        assert sr.json()["timezone"] == "Asia/Kolkata"
 
-        for mod, s in (("bluedart", bd_s), ("lt", lt_s), ("npci", npci_s)):  # ("dmi", dmi_s) commented out
-            assert client.get(f"/{mod}/health").status_code == 401
-            hr = client.get(f"/{mod}/health", headers={"X-API-Key": s.API_TOKEN})
-            assert hr.status_code == 200
-            assert hr.json()["status"] == "ok"
+        assert client.post("/run-all-daily-batches").status_code == 401
+        with patch("main.execute_all_batches", new=AsyncMock()):
+            rr = client.post("/run-all-daily-batches", headers={"X-API-Key": bd_s.API_TOKEN})
+            assert rr.status_code == 200
+            assert rr.json()["status"] == "started"
+
+        assert client.post("/scheduler-config?enabled=false").status_code == 401
+        sc_off = client.post("/scheduler-config?enabled=false", headers={"X-API-Key": bd_s.API_TOKEN})
+        assert sc_off.status_code == 200
+        assert sc_off.json()["scheduler"]["enabled"] is False
+
+        sc_time = client.post("/scheduler-config?enabled=true&hour=7&minute=30", headers={"X-API-Key": bd_s.API_TOKEN})
+        assert sc_time.status_code == 200
+        assert sc_time.json()["scheduler"]["enabled"] is True
+        assert sc_time.json()["scheduler"]["scheduled_time"] == "07:30"
+        assert sc_time.json()["scheduler"]["scheduled_time_12h"] == "07:30 AM"
+
+        sc_pm = client.post("/scheduler-config?enabled=true&hour=8&minute=15&ampm=PM", headers={"X-API-Key": bd_s.API_TOKEN})
+        assert sc_pm.status_code == 200
+        assert sc_pm.json()["scheduler"]["scheduled_time"] == "20:15"
+        assert sc_pm.json()["scheduler"]["scheduled_time_12h"] == "08:15 PM"
+
+        # Restore default 06:00 enabled state and test persistence
+        client.post("/scheduler-config?enabled=true&hour=6&minute=0", headers={"X-API-Key": bd_s.API_TOKEN})
+        import daily_scheduler
+        import os
+        assert os.path.exists(daily_scheduler.SCHEDULER_CONFIG_FILE)
+        os.remove(daily_scheduler.SCHEDULER_CONFIG_FILE)
+
+        assert client.get("/health").status_code == 401
+        hr = client.get("/health", headers={"X-API-Key": bd_s.API_TOKEN})
+        assert hr.status_code == 200
+        hdata = hr.json()
+        assert hdata["status"] == "ok"
+        assert set(hdata["services"].keys()) == {"bluedart", "lt", "npci"}
+        assert "scheduler" in hdata
+
+        for mod in ("bluedart", "lt", "npci"):
+            assert client.get(f"/{mod}/health").status_code == 404
 
 
 def test_daily_report_email_builder_success_and_failure():
@@ -179,3 +219,98 @@ def test_daily_report_email_builder_success_and_failure():
     assert "2026-12-01 09:05:00" in email["html"]
     assert "DB connection timeout" in email["html"]
     assert "100" in email["text"]
+
+
+def test_daily_scheduler_timing_and_lock(tmp_path):
+    from datetime import datetime
+    from daily_scheduler import acquire_daily_run_lock, get_scheduler_timezone, seconds_until_next_run
+
+    tz = get_scheduler_timezone("Asia/Kolkata")
+    before_6am = datetime(2026, 12, 8, 5, 30, 0, tzinfo=tz)
+    wait_before, next_before = seconds_until_next_run(6, 0, "Asia/Kolkata", now=before_6am)
+    assert wait_before == 1800.0
+    assert next_before.hour == 6 and next_before.minute == 0 and next_before.day == 8
+
+    after_6am = datetime(2026, 12, 8, 6, 15, 0, tzinfo=tz)
+    wait_after, next_after = seconds_until_next_run(6, 0, "Asia/Kolkata", now=after_6am)
+    assert wait_after == (23 * 3600 + 45 * 60)
+    assert next_after.hour == 6 and next_after.minute == 0 and next_after.day == 9
+
+    assert acquire_daily_run_lock("2026-12-08", str(tmp_path)) is True
+    assert acquire_daily_run_lock("2026-12-08", str(tmp_path)) is False
+
+
+def test_scheduler_ampm_and_validation_edge_cases(tmp_path):
+    import daily_scheduler
+
+    orig_file = daily_scheduler.SCHEDULER_CONFIG_FILE
+    orig_runtime = dict(daily_scheduler._runtime_config)
+    daily_scheduler.SCHEDULER_CONFIG_FILE = str(tmp_path / "scheduler_config.json")
+    try:
+        with TestClient(app) as client:
+            # 12:00 AM -> 00:00
+            r_mid = client.post("/scheduler-config?enabled=true&hour=12&minute=0&ampm=AM", headers={"X-API-Key": bd_s.API_TOKEN})
+            assert r_mid.status_code == 200
+            assert r_mid.json()["scheduler"]["scheduled_time"] == "00:00"
+            assert r_mid.json()["scheduler"]["scheduled_time_12h"] == "12:00 AM"
+
+            # 12:00 PM -> 12:00
+            r_noon = client.post("/scheduler-config?enabled=true&hour=12&minute=0&ampm=PM", headers={"X-API-Key": bd_s.API_TOKEN})
+            assert r_noon.status_code == 200
+            assert r_noon.json()["scheduler"]["scheduled_time"] == "12:00"
+            assert r_noon.json()["scheduler"]["scheduled_time_12h"] == "12:00 PM"
+
+            # Invalid AM/PM hours
+            assert client.post("/scheduler-config?hour=13&ampm=PM", headers={"X-API-Key": bd_s.API_TOKEN}).status_code == 400
+            assert client.post("/scheduler-config?hour=0&ampm=AM", headers={"X-API-Key": bd_s.API_TOKEN}).status_code == 400
+            # Invalid 24h bounds
+            assert client.post("/scheduler-config?minute=60", headers={"X-API-Key": bd_s.API_TOKEN}).status_code == 422
+            assert client.post("/scheduler-config?hour=24", headers={"X-API-Key": bd_s.API_TOKEN}).status_code == 422
+
+            # Verify persisted reload across simulated restart
+            client.post("/scheduler-config?enabled=false&hour=7&minute=30&ampm=AM", headers={"X-API-Key": bd_s.API_TOKEN})
+            daily_scheduler._runtime_config.update({"enabled": None, "hour": None, "minute": None, "timezone": None})
+            daily_scheduler._load_persisted_config()
+            reloaded = daily_scheduler.get_scheduler_status()
+            assert reloaded["enabled"] is False
+            assert reloaded["scheduled_time"] == "07:30"
+    finally:
+        daily_scheduler._runtime_config.update(orig_runtime)
+        daily_scheduler.SCHEDULER_CONFIG_FILE = orig_file
+
+
+def test_scheduler_exact_boundary_and_overlap_guard():
+    from datetime import datetime
+    import daily_scheduler
+
+    tz = daily_scheduler.get_scheduler_timezone("Asia/Kolkata")
+    exact_6am = datetime(2026, 12, 8, 6, 0, 0, tzinfo=tz)
+    wait_exact, next_exact = daily_scheduler.seconds_until_next_run(6, 0, "Asia/Kolkata", now=exact_6am)
+    assert wait_exact == 86400.0
+    assert next_exact.day == 9
+
+    async def _check_overlap():
+        with patch.object(daily_scheduler, "run_all_and_notify", new=AsyncMock()) as mock_run:
+            async with daily_scheduler._batch_lock:
+                await daily_scheduler.execute_all_batches("overlap_test")
+            assert mock_run.await_count == 0
+
+    asyncio.run(_check_overlap())
+
+
+def test_unified_health_degraded_when_pool_missing():
+    from lt.core import database as lt_db
+
+    with TestClient(app) as client:
+        orig_pool = lt_db._pool
+        lt_db._pool = None
+        try:
+            hr = client.get("/health", headers={"X-API-Key": bd_s.API_TOKEN})
+            assert hr.status_code == 200
+            data = hr.json()
+            assert data["status"] == "degraded"
+            assert data["services"]["lt"]["status"] == "degraded"
+            assert data["services"]["lt"]["db_pool_initialized"] is False
+            assert data["services"]["bluedart"]["status"] == "ok"
+        finally:
+            lt_db._pool = orig_pool

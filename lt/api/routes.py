@@ -25,15 +25,6 @@ if not logger.handlers:
     logger.addHandler(handler)
 
 
-@router.get("/health", tags=["Health"], dependencies=[Depends(require_api_key)])
-async def health():
-    return {
-        "status": "ok",
-        "model_type": "anthropic_claude",
-        "version": "1.0.0",
-    }
-
-
 
 @router.post("/start-daily-analysis", tags=["ETL"], dependencies=[Depends(require_api_key)])
 async def start_daily_analysis(background_tasks: BackgroundTasks):
